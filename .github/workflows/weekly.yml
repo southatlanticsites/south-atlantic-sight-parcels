@@ -1,0 +1,43 @@
+name: Weekly county parcels
+
+# Rebuilds Wake, Durham, Guilford, Forsyth, New Hanover and Johnston straight from the counties, early Sunday (Eastern).
+# A county that does not answer, or comes back more than 10% smaller, keeps its earlier copy and the run shows as failed.
+on:
+  schedule:
+    - cron: "23 7 * * 0"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/run-now"]
+
+permissions:
+  contents: write
+
+concurrency: parcels
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install --quiet shapely pyproj pyshp
+      - name: Build
+        id: build
+        continue-on-error: true
+        env: { PARCEL_OUT: "${{ github.workspace }}", PARCEL_CACHE: /tmp/parcel_cache, PYTHONDONTWRITEBYTECODE: "1" }
+        run: python3 scripts/build_parcels.py --county-direct --force
+      - name: Publish as one commit
+        run: |
+          python3 -c "import json;i=json.load(open('index.json'));assert len(i)>=23 and sum(c['parcels'] for c in i)>2200000,'index looks wrong'"
+          git config user.name "sight-data-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout --orphan fresh
+          git add -A
+          git commit -q -m "Parcel data build $(date +%F)"
+          git push --force origin fresh:main
+      - name: Report counties that kept their earlier copy
+        if: steps.build.outcome == 'failure'
+        run: exit 1
